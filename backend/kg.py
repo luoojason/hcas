@@ -272,6 +272,25 @@ def ground_framework(
     return query(question, method=method, version=version)
 
 
+def ground_factors(
+    domains: Optional[List[str]] = None,
+    place: str = "",
+    method: str = "local",
+    version: Optional[str] = None,
+) -> Optional[KGAnswer]:
+    """Retrieve evidence on which factors to assess, for step 2. Same contract
+    as :func:`ground_framework`: ``None`` when the knowledgebase cannot answer."""
+    where = f" in {place}" if place else ""
+    topics = ", ".join(d for d in (domains or []) if d) or "the built environment"
+    question = (
+        f"Which factors and indicators should a healthy-community assessment{where} measure "
+        f"for these topics, and why do they matter for health: {topics}?"
+    )
+    if len(question) > _MAX_QUESTION_CHARS:
+        question = question[: _MAX_QUESTION_CHARS - 1].rstrip() + "?"
+    return query(question, method=method, version=version)
+
+
 def as_prompt_context(answer: Optional[KGAnswer], max_chars: int = 6000) -> str:
     """Render an answer as a prompt block, or "" when there is nothing to add.
 

@@ -389,6 +389,9 @@
   .cmphead .tag{font-size:10px;}
   .tag.base{background:var(--info-tint);color:var(--info);}
   .tag.wait{background:var(--amber-tint);color:var(--amber);}
+  .factor .tag{margin-left:9px;font-size:10px;}
+  .tag.sheet{background:var(--teal-tint);color:var(--teal-d);}
+  .tag.ai{background:transparent;color:var(--faint);border:1px solid var(--line-d);}
   .metric-c .ml{font:400 var(--fs-xs) var(--sans);color:var(--faint);margin-top:3px;line-height:1.35;}
   table.data td.num{text-align:right;}
 
@@ -1500,6 +1503,21 @@ function factorRows(a){
   });
   return rows;
 }
+/* Where a factor came from (Prof. Shi 2026-12-10): Prof. Wang's factor sheet,
+   with its level, or the AI's own addition. Older projects carry neither. */
+function originTag(f){
+  if(f.origin==="factor_sheet")
+    return `<span class="tag sheet" title="${esc(f.sheet_item||"")}">From factor sheet (L${esc(f.sheet_level)})</span>`;
+  return f.origin==="ai_added" ? `<span class="tag ai">AI-added</span>` : "";
+}
+function sheetNote(a){
+  if(!a.factor_sheet) return "";
+  const missing = a.factor_sheet.domains_missing||[], kb = a.knowledgebase;
+  return `<div class="hint" style="margin:0 0 10px;">Recommended from the research team's factor sheet (${esc(a.factor_sheet.source)}).
+    L0–L1 frame the list, L2–L3 are expected topics, L4 indicators are suggestions.${
+    kb ? ` The knowledgebase was also consulted (${esc((kb.source_documents||[]).length)} source documents).` : ""}${
+    missing.length ? ` <b>Not covered:</b> ${esc(missing.join(", "))}.` : ""}</div>`;
+}
 function viewFactors(a){
   const rows = factorRows(a);
   const items = rows.map((r,i)=>{
@@ -1508,7 +1526,7 @@ function viewFactors(a){
       <input type="checkbox" ${r.on?'checked':''} data-i="${i}">
       <div><span class="fname">${esc(f.factor)}</span>${f.metric==="needs_data"
           ? `<span class="tag wait" style="margin-left:9px;">Awaiting data</span>`
-          : `<span class="metric" title="${esc((MEASURES[f.metric]||{}).description||f.metric)}">${esc(measureLabel(f.metric))}</span>`}
+          : `<span class="metric" title="${esc((MEASURES[f.metric]||{}).description||f.metric)}">${esc(measureLabel(f.metric))}</span>`}${originTag(f)}
         <div class="rat">${esc(f.rationale||"")}</div>
         ${f.metric==="needs_data" && f.data_needed ? `<div class="rat"><b>Data needed:</b> ${esc(f.data_needed)}</div>` : ""}</div>
     </label>`;
@@ -1517,6 +1535,7 @@ function viewFactors(a){
   // and return a different list in a different order. This box sends ONE
   // instruction and applies it as a diff — kept factors stay put, in order.
   return `<div class="panel"><div class="ph">Suggested factors — keep the ones that apply</div>
+    ${sheetNote(a)}
     ${items||'<div class="empty">No factors suggested.</div>'}
     <div class="sec" style="margin-top:14px;"><h4>Change the list</h4>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">

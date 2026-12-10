@@ -147,6 +147,7 @@ STEPS = [
 # Prof. Wang's feedback #6). The community measures below come from public CDC,
 # County Health Rankings and EPA data (backend/assess/indicators.py); the two
 # exposure proxies are computed from map layers step 3 already fetches.
+from backend import factor_sheet
 from backend.assess.indicators import INDICATORS as _INDICATORS
 
 METRICS = {
@@ -375,14 +376,15 @@ _STEP2_SYSTEM = (
     "exposure and pollution, socioeconomic conditions, housing, food and transport "
     "access, health care, and safety and social cohesion — choosing the measures that "
     "best fit this particular area rather than every measure: a focused list, typically "
-    "12 to 20 factors, that an analyst can review in a few minutes (they can add more "
+    "15 to 25 factors, that an analyst can review in a few minutes (they can add more "
     "afterwards). Ground rationales in "
     "healthy-cities / social-determinants-of-health reasoning. Measures marked county-wide "
     "describe the whole county, not a smaller project area; say so in the rationale when "
     "the study area is smaller than its county. "
     + _NEEDS_DATA_RULE + " " + _PLAIN_WORDS_RULE
     + " Use `notes` for caveats about the selection as a whole.\n\n"
-    "AVAILABLE MEASURES:\n" + _measure_catalog()
+    + factor_sheet.guidance()
+    + "\n\nAVAILABLE MEASURES:\n" + _measure_catalog()
 )
 
 _FACTOR_ITEM_SCHEMA = {
@@ -392,8 +394,10 @@ _FACTOR_ITEM_SCHEMA = {
         "metric": {"type": "string", "enum": [*METRICS, NEEDS_DATA]},
         "rationale": {"type": "string"},
         "data_needed": {"type": "string"},
+        "sheet_item": {"type": "string", "enum": ["", *factor_sheet.NAME_LEVEL]},
+        "domain": {"type": "string", "enum": [*factor_sheet.DOMAINS, factor_sheet.OTHER]},
     },
-    "required": ["factor", "metric", "rationale", "data_needed"],
+    "required": ["factor", "metric", "rationale", "data_needed", "sheet_item", "domain"],
     "additionalProperties": False,
 }
 
@@ -1057,6 +1061,17 @@ def _confirmed(project: dict, step: int) -> dict:
 
 def _run_step_2(project: dict) -> tuple[dict, str | None, dict | None]:
     place = _confirmed(project, 1).get("place_name", "the study area")
+    # Knowledgebase grounding, as at step 4: best effort, minutes long, off
+    # unless the operator points HCAS at a running instance.
+    kg_answer = None
+    if kg.enabled():
+        set_progress(project["id"], 2, 5, "searching the knowledgebase…")
+        kg_answer = kg.ground_factors(domains=factor_sheet.DOMAINS, place=place)
+    kg_context = kg.as_prompt_context(kg_answer)
+    system = _STEP2_SYSTEM
+    if kg_context:
+        system += ("\n\n" + kg_context + "\n\nUse the knowledgebase passages to choose and "
+                   "justify factors. The factor sheet's levels still apply.")
     # single blocking model call — no true percentage exists; the wizard fills
     # the gap with a time-based estimate
     set_progress(project["id"], 2, 10, "waiting for the AI model…")
@@ -1066,7 +1081,32 @@ def _run_step_2(project: dict) -> tuple[dict, str | None, dict | None]:
         f"Assessment project: {project['meta']['title']}.\n"
         "Select the factors and metrics for a healthy-community assessment of this area."
     )
-    draft, usage = _llm_structured(_STEP2_SYSTEM, prompt, _STEP2_SCHEMA, model=model)
+    draft, usage = _llm_structured(system, prompt, _STEP2_SCHEMA, model=model)
+    factors = factor_sheet.annotate(draft.get("factors") or [])
+    missing = factor_sheet.missing_domains(factors)
+    # The frame is strong guidance: one correction when a level-1 domain is absent.
+    if missing and any("origin" in f for f in factors):
+        retry, usage2 = _llm_structured(
+            system,
+            prompt + "\n\nYour previous list had no factor for these level-1 domains of the "
+            f"factor sheet: {'; '.join(missing)}. Return the whole list again including them.",
+            _STEP2_SCHEMA, model=model,
+        )
+        again = factor_sheet.annotate(retry.get("factors") or [])
+        if len(factor_sheet.missing_domains(again)) < len(missing):
+            draft, factors, usage = retry, again, usage2
+    if any("origin" in f for f in factors):
+        draft["factor_sheet"] = {
+            "source": "Community_Factors_YinghuiJia.xlsx (Prof. Lan Wang)",
+            "domains_missing": factor_sheet.missing_domains(factors),
+        }
+    if kg_answer is not None:
+        draft["knowledgebase"] = {
+            "version": kg_answer.version,
+            "method": kg_answer.method,
+            "duration_seconds": kg_answer.duration_seconds,
+            "source_documents": kg_answer.source_titles,
+        }
     return draft, model, usage
 
 
@@ -3671,7 +3711,9 @@ def _run_step_8(project: dict) -> tuple[dict, str | None, dict | None]:
         "\n### Theoretical basis",
         *[f"- **{t['theory']}** — {t['application']}" for t in framework.get("theoretical_basis", [])],
         "\n### Factors and metrics",
-        *[f"- {f['factor']} → `{f['metric']}`: {f['rationale']}" for f in factors
+        *[f"- {f['factor']} → `{f['metric']}`"
+          + (f" [{factor_sheet.tag(f)}]" if factor_sheet.tag(f) else "")
+          + f": {f['rationale']}" for f in factors
           if f.get("metric") != NEEDS_DATA],
         *_awaiting_data_lines(factors),
         *_workflow_lines(project),
@@ -4608,7 +4650,9 @@ _REVISE_SYSTEM = (
     "maps to exactly one of the available measures below. "
     + _NEEDS_DATA_RULE + " " + _PLAIN_WORDS_RULE
     + " Use `note` to tell the analyst in one or two plain sentences what you added or "
-    "removed and why.\n\nAVAILABLE MEASURES:\n" + _measure_catalog()
+    "removed and why.\n\n" + factor_sheet.guidance()
+    + "\nWhen revising, the sheet only tells you how to tag what you add; the analyst's "
+    "instruction decides what changes.\n\nAVAILABLE MEASURES:\n" + _measure_catalog()
 )
 
 _REVISE_SCHEMA = {
@@ -4658,7 +4702,7 @@ def revise_factors(current: dict, instruction: str, place: str = "the study area
 
     have = {key(f) for f in kept}
     added = []
-    for f in draft.get("add") or []:
+    for f in factor_sheet.annotate(draft.get("add") or []):
         if key(f) in have:
             continue
         have.add(key(f))

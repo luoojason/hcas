@@ -1,0 +1,38 @@
+level0,level1,level2,level3,level4
+Health Risks,Chemical Pollution,Air Pollution,Outdoor Air Pollution,Ambient fine particulate matter (PM2.5) concentration
+Health Risks,Chemical Pollution,Air Pollution,Outdoor Air Pollution,Ambient inhalable particulate matter (PM10) concentration
+Health Risks,Chemical Pollution,Air Pollution,Outdoor Air Pollution,Ambient nitrogen dioxide (NO2) concentration
+Health Risks,Chemical Pollution,Air Pollution,Outdoor Air Pollution,Ambient ozone (O3) concentration
+Health Risks,Chemical Pollution,Air Pollution,Outdoor Air Pollution,Ambient sulfur dioxide (SO2) concentration
+Health Risks,Chemical Pollution,Air Pollution,Outdoor Air Pollution,Ambient carbon monoxide (CO) concentration
+Health Risks,Physical Environment,Thermal Environment,Urban Thermal Environment,Urban–rural land surface temperature difference
+Health Risks,Physical Environment,Thermal Environment,Population heat exposure,Share of population exposed to extreme heat
+Health Risks,Physical Environment,Light Environment,Nighttime light exposure,Mean nighttime light radiance
+Health Risks,Built Environment,Land Use,Industrial–residential spatial relationship,Residential land share around industrial land
+Health Risks,Built Environment,Land Use,Industrial–residential spatial relationship,Area-weighted mean distance from residential to industrial land
+Health Risks,Built Environment,Land Use,Medical land provision,Residential land coverage within a fixed distance of medical land
+Health Risks,Built Environment,Urban Spatial Form,Urban Block Morphology,"Proportion of blocks meeting block-area and side-length requirements (block-area ≤ 4.0 ha, side-length ≤ 250 m)"
+Health Risks,Built Environment,Urban Spatial Form,Urban Block Morphology,Share of street length meeting applicable height-to-width ratio requirements
+Health Resources,Healthcare Services,Primary Healthcare,Community health service centers,Number of community health service centers
+Health Resources,Healthcare Services,Primary Healthcare,Community health service stations,Number of community health service stations
+Health Resources,Healthcare Services,Primary Healthcare,Community health service stations,Residential land coverage of primary health facilities
+Health Resources,Healthcare Services,Public Health Services,Disease prevention and control facilities,Number of disease prevention and control centers
+Health Resources,Daily Care and Support,Elderly Care Services,Residential eldercare facilities,Number of elderly care institutions
+Health Resources,Daily Care and Support,Elderly Care Services,Community elderly care facilities,Number of community elderly care facilities
+Health Resources,Daily Care and Support,Elderly Care Services,Community elderly care facilities,Residential land coverage within 1 km of community elderly care facilities
+Health Resources,Daily Care and Support,Elderly Care Services,Day-care centers for older adults,Number of elderly day-care facilities
+Health Resources,Daily Care and Support,Elderly Care Services,Day-care centers for older adults,Residential land coverage within 500 m of elderly day-care facilities
+Health Resources,Daily Care and Support,Childcare Services,Nurseries,Residential land coverage within 300 m of childcare facilities
+Health Resources,Daily Care and Support,Community Living Services,Elderly meal service points,Number of elderly meal service points
+Health Resources,Daily Care and Support,Community Living Services,Elderly meal service points,Residential land coverage within 500 m of elderly meal service points
+Health Resources,Sports and Cultural Activities,Sports Facilities and Services,Sports venue provision,Sports venue area per capita
+Health Resources,Sports and Cultural Activities,Sports Facilities and Services,Fitness centers,Number of fitness centers
+Health Resources,Sports and Cultural Activities,Cultural Facilities and Services,Cultural activity facilities,Residential land coverage of cultural activity facilities
+Health Resources,Blue-Green Spaces,Parks and Green Spaces,Public Park Supply and Accessibility,Public park green space area per capita
+Health Resources,Blue-Green Spaces,Parks and Green Spaces,Sports parks,Number of sports parks
+Health Resources,Blue-Green Spaces,Urban Greenery,Urban Tree Canopy Cover,Community tree canopy cover estimated from remote sensing
+Health Resources,Active Mobility,Pedestrian Network,Pedestrian network quality,Pedestrian network density
+Health Resources,Active Mobility,Cycling Network,Cycling network facilities,Cycling network density
+Health Resources,Active Mobility,Public Transport Access,Pedestrian Access to Public Transit,Share of population with walking-network access to public transport stops
+Health Behaviors,Active Travel,Walking,Walking Mode Composition,Mode share of walking trips
+Health Behaviors,Active Travel,Cycling,Cycling Mode Composition,Mode share of cycling trips
