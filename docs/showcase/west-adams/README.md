@@ -16,3 +16,17 @@ inside the boundary.
 
 `block_groups.json` lists both sets of GEOIDs (`new`, `old34`). The 34 were
 recovered by matching count, area and population exactly.
+
+## Showcase run (2026-12-10)
+
+Project `61829c49712a`, all eight steps, every AI draft accepted, knowledgebase on.
+
+- Step 2: 37 factors (25 from the factor sheet, 12 AI-added), all nine level-1 domains covered.
+- Map layers: 14,255 buildings, 35 facilities, 37 green spaces, 195 land-use areas,
+  1,593 roads, 1,327 sidewalks, 131 transit stops.
+- First collection from online: over 30 minutes, mostly retries while the public
+  map servers were down or refusing connections.
+- Reopened with the network cut off, from a copy holding only the database and the
+  project's own folder (27 MB): step 3 gathered everything in 0.7 s, no connection attempted.
+
+Move it to another install with `python -m tools.project_bundle import west-adams-project.zip`.
