@@ -19,6 +19,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/ backend/
 COPY frontend/ frontend/
+# tools/project_bundle.py moves a saved project onto this server.
+COPY tools/ tools/
 
 # User uploads and saved database packages go on the volume too: the image's
 # own disk is wiped whenever the service restarts or sleeps.

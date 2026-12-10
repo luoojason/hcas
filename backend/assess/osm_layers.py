@@ -571,6 +571,23 @@ def _note_fast_refusal(host: str) -> None:
         )
 
 
+def _broken_answer(response) -> str | None:
+    """Why a "successful" reply is really a failure, else None. A server that has
+    lost its database, or ran out of time part-way, answers HTTP 200 with an
+    error page or a `remark` — which osmnx reads as "nothing there". Seen
+    2026-12-10: two mirrors returned no roads at all for central Los Angeles."""
+    if response.status_code != 200:
+        return None
+    try:
+        body = response.json()
+    except ValueError:
+        return "answered with an error page instead of data"
+    except Exception:
+        return None
+    remark = str(body.get("remark") or "") if isinstance(body, dict) else ""
+    return remark[:200] if "runtime error" in remark else None
+
+
 def _polite_overpass_request(data):
     """Drop-in for osmnx._overpass._overpass_request (osmnx 2.x).
 
@@ -623,6 +640,11 @@ def _polite_overpass_request(data):
             _status_cache.pop(url, None)  # the next attempt reads a fresh status
         raise ResponseStatusCodeError(
             f"{host!r} responded: {response.status_code} {response.reason}")
+    broken = _broken_answer(response)
+    if broken:
+        if "error page" in broken or "open64" in broken:      # the server, not the query
+            _block_host(host, OSM_HOST_COOLDOWN_S, _RESTING_HOSTS)
+        raise ResponseStatusCodeError(f"{host!r} responded: {broken}")
     response_json = _http._parse_response(response)
     if not isinstance(response_json, dict):
         raise InsufficientResponseError("Overpass API did not return a dict of results.")
@@ -761,6 +783,9 @@ def _probe_overpass_once() -> None:
             )
             if r.status_code >= 500:
                 reasons.append(f"{url} HTTP {r.status_code}")
+                continue
+            if _broken_answer(r):
+                reasons.append(f"{url} {_broken_answer(r)[:60]}")
                 continue
             age = _data_age_days(r)
             if age is not None and age > OSM_MAX_DATA_AGE_DAYS:
