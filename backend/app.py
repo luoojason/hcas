@@ -550,11 +550,11 @@ async def hcas_update_project(pid: str, body: HcasScopeRequest):
 
 
 @app.get("/hcas/units/{state_fips}/{county_fips}/{unit}", dependencies=_assess_deps)
-async def hcas_units(state_fips: str, county_fips: str, unit: str):
+async def hcas_units(state_fips: str, county_fips: str, unit: str, pid: str = ""):
     """A county's Census units of one kind, as GeoJSON for the area picker map
     (Prof. Shi 2026-09-16 #1: add or remove block groups interactively)."""
     try:
-        return await asyncio.to_thread(hcas.units_geojson, state_fips, county_fips, unit)
+        return await asyncio.to_thread(hcas.units_geojson, state_fips, county_fips, unit, pid or None)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except RuntimeError as exc:

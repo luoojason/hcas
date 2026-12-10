@@ -65,18 +65,14 @@ def _layer_frames(pid: str):
     for layer, info in (h._read_manifest(pid).get("layers") or {}).items():
         gdf = None
         try:
-            if info.get("kind") == "shared":
-                hit = h._shared_layer(layer, info.get("bbox") or []) if info.get("bbox") else None
-                gdf = hit[0] if hit else None
+            if info.get("kind") == "user":
+                src = h._user_layer_path(pid, layer)
+            elif info.get("bbox_key"):
+                src = h._saved_layer_file(pid, layer, info["bbox_key"])
             else:
-                if info.get("kind") == "user":
-                    src = h._user_layer_path(pid, layer)
-                elif info.get("bbox_key"):
-                    src = h._project_cache_dir(pid) / f"{layer}.{info['bbox_key']}.geojson"
-                else:
-                    src = None
-                if src is not None and src.exists():
-                    gdf = gpd.read_file(src)
+                src = None
+            if src is not None and src.exists():
+                gdf = gpd.read_file(src)
         except Exception as exc:
             logger.warning("database package: layer %s unreadable: %r", layer, exc)
         if gdf is not None:

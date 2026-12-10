@@ -1026,7 +1026,7 @@ async function refreshArea(w){
     const box = $(`${w}_map`);
     if(box && !a.map) box.innerHTML = `<span class="spin"></span>Loading ${esc(unitWord(a.unit, true))}…`;
     try{
-      a.loading = api(`/hcas/units/${key}`);
+      a.loading = api(`/hcas/units/${key}${S.pid?`?pid=${S.pid}`:""}`);
       const fc = await a.loading;
       if(a.featuresKey !== key) return;                // the user moved on meanwhile
       a.features = fc;
@@ -1710,9 +1710,9 @@ function viewData(a){
   const refetch = `<div class="cmpbar"><button class="cbtn" onclick="S.showPlan3=true;renderCanvas()" ${S.busy?"disabled":""}
       title="Go back to the list of factors to change a data source or upload your own data">Change data choices</button>
     <button class="cbtn" onclick="runStep({refresh:true})" ${S.busy?"disabled":""}
-      title="Download every map layer again instead of reusing the saved copy">Re-fetch data ↻</button>
-    <span class="hint">Downloaded map data is saved and reused — by this project and by any other covering the same
-      area — for 30 days, so reopening a project does not fetch it again. Re-fetch downloads it fresh.</span></div>`;
+      title="The data saved with this project is reused. This downloads the map layers, boundaries and tables again from the online sources.">Refresh from online ↻</button>
+    <span class="hint">Everything this project downloads is saved with it, so reopening it does not
+      collect the data again. Refresh from online downloads it fresh.</span></div>`;
   const waiting = awaitingPanel(a.awaiting_data);
   if(a.base && compareOn()){
     return `${stale}${refetch}${waiting}<div class="cmpgrid">

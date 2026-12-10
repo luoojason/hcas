@@ -38,6 +38,8 @@ from pathlib import Path
 
 import requests
 
+from backend import datastore
+
 logger = logging.getLogger(__name__)
 
 _UA = {"User-Agent": "HCAS/1.0 (Healthy Community Assessment System; +https://github.com/luoojason)"}
@@ -162,7 +164,8 @@ def sources_for(metrics) -> list[str]:
 def _cached_json(path: Path, ttl_s: float, build):
     """Read `path` if fresh, else build(), store and return it. A failed build
     raises; a stale copy is used only when the rebuild fails, and says so."""
-    fresh = path.exists() and time.time() - path.stat().st_mtime < ttl_s
+    fresh = (path.exists() and time.time() - path.stat().st_mtime < ttl_s
+             and not datastore.refreshing())
     if fresh:
         try:
             return json.loads(path.read_text(encoding="utf-8"))

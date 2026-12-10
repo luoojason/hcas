@@ -18,7 +18,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -147,7 +147,7 @@ STEPS = [
 # Prof. Wang's feedback #6). The community measures below come from public CDC,
 # County Health Rankings and EPA data (backend/assess/indicators.py); the two
 # exposure proxies are computed from map layers step 3 already fetches.
-from backend import factor_sheet
+from backend import datastore, factor_sheet
 from backend.assess.indicators import INDICATORS as _INDICATORS
 
 METRICS = {
@@ -471,13 +471,19 @@ def _area_intake(spec: dict, pid: str | None, which: str) -> dict:
     from backend.assess import places
 
     state, county = spec["state_fips"], spec["county_fips"]
-    lat, lon = centroid_of_county(state, county)
+    lat, lon = datastore.keep(f"centroid_{state}{county}",
+                              lambda: centroid_of_county(state, county))
     key = os.environ.get("CENSUS_API_KEY") or None
     # PLACES carries the county total population and needs no key, so the
     # headline figure is available from step 1 rather than only at step 3.
-    pop = places.fetch_total_population(state, county)
+    pop = datastore.keep(f"population_{state}{county}",
+                         lambda: places.fetch_total_population(state, county),
+                         ok=lambda p: p is not None)
     try:
-        profile = county_profile(state, county, population=pop, census_api_key=key)
+        profile = datastore.keep(
+            f"profile_{state}{county}_{'acs' if key else 'nokey'}",
+            lambda: county_profile(state, county, population=pop, census_api_key=key),
+            ok=lambda p: "area" not in p["unavailable"] and not (key and "acs" in p["unavailable"]))
     except Exception as exc:  # never let a descriptive extra fail the step
         logger.warning(f"county_profile failed: {exc!r}")
         profile = {"unavailable": {"profile": f"could not be fetched ({type(exc).__name__})."}}
@@ -1161,7 +1167,9 @@ def _county_geometry(state_fips: str, county_fips: str):
     should assess the WHOLE county, not a 5km disc around its centroid."""
     from backend.gis.collector_lite import collect_county_boundaries
 
-    counties = collect_county_boundaries(state_fips)
+    counties = datastore.keep(f"counties_{state_fips}",
+                              lambda: collect_county_boundaries(state_fips),
+                              ok=lambda g: g is not None and not g.empty)
     if counties is None or counties.empty:
         return None
     row = counties[counties["GEOID"] == f"{state_fips}{county_fips}"]
@@ -1185,6 +1193,17 @@ UNITS_CACHE_S = 6 * 3600
 
 
 def _unit_features(state_fips: str, county_fips: str, unit: str):
+    """The county's Census units of one kind: the project's saved copy when there
+    is one, else from Census (see _download_unit_features)."""
+    from backend.gis import areas
+
+    return datastore.keep(
+        f"units_{state_fips}{county_fips}_{areas.geometry_unit(unit)}",
+        lambda: _download_unit_features(state_fips, county_fips, unit),
+        ok=lambda g: bool(g["POP100"].notna().any()))
+
+
+def _download_unit_features(state_fips: str, county_fips: str, unit: str):
     """The county's Census units of one kind (EPSG:4326, GEOID/NAME/POP100),
     cached for a few hours — the area picker, step 1 and step 7 all ask for the
     same polygons. Raises RuntimeError in plain language when Census cannot be
@@ -1196,7 +1215,7 @@ def _unit_features(state_fips: str, county_fips: str, unit: str):
     key = (state_fips, county_fips, gunit)
     with _units_lock:
         hit = _units_cache.get(key)
-        if hit and time.time() - hit[0] < UNITS_CACHE_S:
+        if hit and time.time() - hit[0] < UNITS_CACHE_S and not datastore.refreshing():
             return hit[1]
     try:
         gdf = gis_profile.fetch_areal_unit_geometries(state_fips, county_fips, gunit)
@@ -1232,7 +1251,7 @@ def _is_sub_county(spec: dict | None) -> bool:
 
 
 def _area_path(pid: str, which: str) -> Path:
-    return LAYER_CACHE_DIR / pid / f"area.{which}.geojson"
+    return _user_data_root() / pid / f"area.{which}.geojson"
 
 
 def _unit_label(unit: str, plural: bool = False) -> str:
@@ -1299,12 +1318,17 @@ def _load_area(project: dict, which: str):
     import geopandas as gpd
 
     path = _area_path(project["id"], which)
-    if path.exists():
+    if path.exists() and not datastore.refreshing():
         try:
             return gpd.read_file(path).to_crs("EPSG:5070")
         except Exception as exc:
             logger.warning(f"stored area {path} unreadable, rebuilding: {exc!r}")
-    built = _build_area(_area_spec(project, which))
+    try:
+        built = _build_area(_area_spec(project, which))
+    except RuntimeError:
+        if not path.exists():
+            raise
+        return gpd.read_file(path).to_crs("EPSG:5070")
     _store_area(project["id"], which, built["polygon"])
     return built["polygon"]
 
@@ -1387,12 +1411,14 @@ def basemap_for_project(pid: str, which: str = "project", db: Path | None = None
     if not _is_sub_county(spec):
         # A whole-county BASE area is still the base area, not the study area
         # (QA 2026-09-29: the base column's map was captioned "Study area").
-        return basemap_for_county(
-            spec["state_fips"], spec["county_fips"],
-            subtitle="Base area · full county boundary" if which == "base" else None)
+        with _project_data(pid):
+            return basemap_for_county(
+                spec["state_fips"], spec["county_fips"],
+                subtitle="Base area · full county boundary" if which == "base" else None)
     from backend.assess.renderer import render_base_map
 
-    polygon = _load_area(project, which)
+    with _project_data(pid):
+        polygon = _load_area(project, which)
     s1 = next((s for s in project["steps"] if s["step"] == 1), None)
     art = (s1.get("human_final") or s1.get("ai_draft") or {}) if s1 else {}
     summary = ((art.get("base") or {}) if which == "base" else art).get("project_area") or {}
@@ -1452,7 +1478,7 @@ def _bbox_key(bbox) -> str:
 
 
 def _project_cache_dir(pid: str) -> Path:
-    d = LAYER_CACHE_DIR / pid
+    d = _user_data_root() / pid
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -1476,10 +1502,15 @@ def _write_manifest(pid: str, manifest: dict) -> None:
     _manifest_path(pid).write_text(json.dumps(manifest, indent=2))
 
 
+def _project_data(pid: str, refresh: bool = False):
+    """Everything collected online inside this block is kept with the project."""
+    return datastore.project_data(_user_data_root() / pid / "data", refresh)
+
+
 def _user_data_root() -> Path:
-    """Where the user's own files live: uploaded layers, step 3 tables, saved
-    database packages. Unlike the fetched-layer cache these cannot be fetched
-    again, so a hosted server points HCAS_USER_DATA at its persistent volume
+    """Where each project's files live: its collected data (so a reopened project
+    does not collect again), uploaded layers, step 3 tables, saved database
+    packages. A a hosted server points HCAS_USER_DATA at its persistent volume
     (the container's own disk is wiped on every restart and idle sleep).
     Locally they sit beside the layer cache, as before."""
     env = _os.environ.get("HCAS_USER_DATA")
@@ -1493,7 +1524,17 @@ def _user_layer_path(pid: str, layer: str) -> Path:
 
 
 def _fetched_layer_path(pid: str, layer: str, bbox) -> Path:
-    return _project_cache_dir(pid) / f"{layer}.{_bbox_key(bbox)}.geojson"
+    return _project_cache_dir(pid) / f"{layer}.{_bbox_key(bbox)}.gpkg"
+
+
+def _saved_layer_file(pid: str, layer: str, bbox_key: str) -> Path | None:
+    """The project's saved copy of a layer, or None. Projects saved before
+    2026-12-10 hold GeoJSON."""
+    for ext in ("gpkg", "geojson"):
+        p = _project_cache_dir(pid) / f"{layer}.{bbox_key}.{ext}"
+        if p.exists():
+            return p
+    return None
 
 
 def _cached_layer(pid: str, layer: str, bbox, refresh: bool = False):
@@ -1516,8 +1557,8 @@ def _cached_layer(pid: str, layer: str, bbox, refresh: bool = False):
             logger.warning(f"uploaded layer {layer} for {pid} unreadable: {exc!r}")
     if refresh:
         return None, None
-    fetched_path = _fetched_layer_path(pid, layer, bbox)
-    if fetched_path.exists():
+    fetched_path = _saved_layer_file(pid, layer, _bbox_key(bbox))
+    if fetched_path is not None:
         try:
             return gpd.read_file(fetched_path), "fetched"
         except Exception as exc:
@@ -1533,6 +1574,12 @@ def _cached_layer(pid: str, layer: str, bbox, refresh: bool = False):
 _manifest_lock = threading.Lock()
 
 
+def _write_layer(path: Path, gdf) -> None:
+    tmp = path.with_suffix(".tmp.gpkg")
+    _gpkg_safe(gdf).to_file(tmp, driver="GPKG")
+    _os.replace(tmp, path)
+
+
 def _save_fetched_layer(pid: str, layer: str, bbox, gdf) -> None:
     """Best-effort: a cache directory the process can't write to should not
     fail the run, only skip the cache for next time.
@@ -1541,7 +1588,7 @@ def _save_fetched_layer(pid: str, layer: str, bbox, gdf) -> None:
     read-modify-write is locked — two layers finishing together would otherwise
     each write a manifest missing the other."""
     try:
-        gdf.to_file(_fetched_layer_path(pid, layer, bbox), driver="GeoJSON")
+        _write_layer(_fetched_layer_path(pid, layer, bbox), gdf)
         with _manifest_lock:
             manifest = _read_manifest(pid)
             manifest.setdefault("layers", {})[layer] = {
@@ -1669,9 +1716,10 @@ def _save_shared_layer(layer: str, bbox, gdf) -> None:
 
 
 def _note_shared_use(pid: str, layer: str, bbox, gdf, fetched_at: float) -> None:
-    """Record in the project's manifest that a layer came from the shared cache,
-    so the data list and the download both know it exists."""
+    """Copy a layer reused from the shared cache into the project (the shared
+    copy expires; the project's must not) and record it in the manifest."""
     try:
+        _write_layer(_fetched_layer_path(pid, layer, bbox), gdf)
         with _manifest_lock:
             manifest = _read_manifest(pid)
             manifest.setdefault("layers", {})[layer] = {
@@ -1705,21 +1753,18 @@ def export_data_bundle(pid: str, db: Path | None = None) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for layer, info in layers.items():
-            if info.get("kind") == "shared":
-                # Reused from another project's fetch: nothing sits in this
-                # project's folder, so export what the step actually read.
-                hit = _shared_layer(layer, info.get("bbox") or []) if info.get("bbox") else None
-                if hit is not None:
-                    zf.writestr(f"{layer}.geojson", hit[0].to_json())
-                continue
             if info.get("kind") == "user":
                 src = _user_layer_path(pid, layer)
-            else:
-                bbox_key = info.get("bbox_key")
-                src = _project_cache_dir(pid) / f"{layer}.{bbox_key}.geojson" if bbox_key else None
-            if src is None or not src.exists():
+                if src.exists():
+                    zf.writestr(f"{layer}.geojson", src.read_bytes())
                 continue
-            zf.writestr(f"{layer}.geojson", src.read_bytes())
+            bbox_key = info.get("bbox_key")
+            src = _saved_layer_file(pid, layer, bbox_key) if bbox_key else None
+            if src is None:
+                continue
+            import geopandas as gpd
+
+            zf.writestr(f"{layer}.geojson", gpd.read_file(src).to_json())
         zf.writestr("manifest.json", json.dumps({"project_id": pid, "layers": layers}, indent=2))
     return buf.getvalue()
 
@@ -1790,8 +1835,6 @@ def _clear_project_layer_cache(pid: str) -> None:
     import shutil
 
     shutil.rmtree(_project_cache_dir(pid), ignore_errors=True)
-    if _user_data_root() != LAYER_CACHE_DIR:
-        shutil.rmtree(_user_data_root() / pid, ignore_errors=True)
 
 
 def clear_data_override(pid: str, layer: str, db: Path | None = None) -> dict:
@@ -2197,6 +2240,13 @@ def _fetch_table(source: str, spec: dict):
     from backend.assess import indicators as ind
 
     state, county = spec["state_fips"], spec["county_fips"]
+    return datastore.keep(f"table_{source}_{state}{county}",
+                          lambda: _download_table(source, state, county))
+
+
+def _download_table(source: str, state: str, county: str):
+    from backend.assess import indicators as ind
+
     if source == "svi":
         return ind.svi_tracts(state, county, _tables_dir())
     if source == "places":
@@ -2414,7 +2464,9 @@ def _step3_area(project: dict, which: str, names: list, sources: list,
     state, county = spec["state_fips"], spec["county_fips"]
     set_progress(pid, 3, lo + (hi - lo) * 0.9, "health outcomes — CDC PLACES…")
     try:
-        outcomes = places.fetch_health_outcomes(state, county)
+        outcomes = datastore.keep(f"health_outcomes_{state}{county}",
+                                  lambda: places.fetch_health_outcomes(state, county),
+                                  ok=lambda o: bool(o.get("measures")))
     except Exception as exc:  # CDC being down shouldn't block the OSM layers
         logging.getLogger(__name__).warning(f"PLACES fetch failed: {exc!r}")
         outcomes = {"source": "CDC PLACES", "measures": [],
@@ -2467,7 +2519,9 @@ def _step3_area(project: dict, which: str, names: list, sources: list,
                              "at step 7." if n_sel > 1 else "Results are reported for it at step 7."))}
     else:
         set_progress(pid, 3, lo + (hi - lo) * 0.96, "searching for the chosen reporting unit…")
-        areal = areal_unit_availability(state, county, unit)
+        areal = datastore.keep(f"availability_{state}{county}_{unit}",
+                               lambda: areal_unit_availability(state, county, unit),
+                               ok=lambda a: bool(a.get("available")))
         if areal.get("available") and unit != "county":
             areal["note"] += (
                 " The metrics are reported for the whole county AND tabulated for each "
@@ -2496,10 +2550,14 @@ def _area_outcomes(spec: dict, study_area, county_outcomes: dict) -> dict:
     from backend.assess import places
 
     try:
-        rows = ind.places_tracts(spec["state_fips"], spec["county_fips"], _tables_dir(),
-                                 fields=list(places.MEASURES))
+        state, county = spec["state_fips"], spec["county_fips"]
+        rows = datastore.keep(
+            f"table_places_outcomes_{state}{county}",
+            lambda: ind.places_tracts(state, county, _tables_dir(), fields=list(places.MEASURES)))
         shares = _tract_shares(spec, study_area) or {}
-        county_crude, us_crude = places.fetch_crude_outcomes(spec["state_fips"], spec["county_fips"])
+        county_crude, us_crude = datastore.keep(
+            f"crude_outcomes_{state}{county}",
+            lambda: places.fetch_crude_outcomes(state, county), ok=lambda v: bool(v[0]))
     except Exception as exc:
         logger.warning(f"area health outcomes failed: {exc!r}")
         return {**county_outcomes, "area_note": (
@@ -4134,10 +4192,10 @@ def copy_project(pid: str, title: str | None = None, db: Path | None = None) -> 
                 "INSERT OR REPLACE INTO maps VALUES (?, ?, ?)",
                 (new_pid + key[len(pid):], html, created),
             )
-    src = LAYER_CACHE_DIR / pid
+    src = _user_data_root() / pid
     if src.is_dir():
         try:
-            shutil.copytree(src, LAYER_CACHE_DIR / new_pid, dirs_exist_ok=True)
+            shutil.copytree(src, _user_data_root() / new_pid, dirs_exist_ok=True)
         except Exception as exc:  # the copy is still whole; it just refetches
             logger.warning(f"copy_project: layer cache not copied ({exc!r})")
     return new_pid
@@ -4236,7 +4294,8 @@ def run_step(pid: str, step: int, db: Path | None = None, refresh: bool = False)
 
     mark_started(pid, step)
     try:
-        ai_draft, model, usage = _draft(project, step)
+        with _project_data(pid, refresh):
+            ai_draft, model, usage = _draft(project, step)
     finally:
         clear_progress(pid, step)
     map_html = ai_draft.pop("_map_html", None)
@@ -4498,7 +4557,8 @@ def resolve_area(text: str) -> dict:
     }
 
 
-def units_geojson(state_fips: str, county_fips: str, unit: str) -> dict:
+def units_geojson(state_fips: str, county_fips: str, unit: str,
+                  pid: str | None = None, db: Path | None = None) -> dict:
     """The county's Census units of one kind as GeoJSON for the area picker —
     simplified for drawing, with name, 2020 population and land area on each."""
     from backend.gis.profile import AREAL_UNITS
@@ -4514,7 +4574,15 @@ def units_geojson(state_fips: str, county_fips: str, unit: str) -> dict:
         g["NAME"] = build_place_name(state_fips, county_fips)
         units = g
     elif unit in AREAL_UNITS:
-        units = _unit_features(state_fips, county_fips, unit)
+        saved = nullcontext()
+        if pid:
+            try:
+                get_project(pid, db=db)          # also keeps a made-up id out of the path
+                saved = _project_data(pid)
+            except KeyError:
+                pass
+        with saved:
+            units = _unit_features(state_fips, county_fips, unit)
     else:
         raise ValueError(f"Unknown reporting unit {unit!r}")
     out = units[["GEOID", "geometry"]].copy()
